@@ -1,4 +1,5 @@
 import os
+import re
 import smtplib
 from email.message import EmailMessage
 import requests
@@ -16,26 +17,37 @@ def check_price():
     article = soup.find("div", class_="entry-content")
     if not article:
         return
-    content = article.get_text("\n", strip=True)
+
+    full_text = article.get_text("\n", strip=True)
+
+    # Extract only the first (latest) Date block up to the next Date: line
+    match = re.search(r"(Date:\s*\d{2}\.\d{2}\.\d{4}.*?)(?=\nDate:|\Z)", full_text, re.DOTALL)
+    if not match:
+        return
+
+    latest_block = match.group(1).strip()
 
     try:
         with open(STATE_FILE, "r", encoding="utf-8") as f:
-            last_content = f.read()
+            last_content = f.read().strip()
     except FileNotFoundError:
         last_content = ""
 
-    if content != last_content:
+    if latest_block != last_content:
         with open(STATE_FILE, "w", encoding="utf-8") as f:
-            f.write(content)
-        send_email(content[:1500])
+            f.write(latest_block)
+        send_email(latest_block)
 
 def send_email(body_text):
     email_user = os.environ["EMAIL_USER"]
     email_pass = os.environ["EMAIL_PASS"]
 
+    # Extract the date for a cleaner email subject line
+    date_line = body_text.splitlines()[0]
+
     msg = EmailMessage()
-    msg.set_content(f"New Ujire rubber price update detected:\n\n{body_text}\n\nLink: {URL}")
-    msg["Subject"] = "Ujire Rubber Price Updated"
+    msg.set_content(f"Ujire Rubber Price ({date_line}):\n\n{body_text}\n\nLink: {URL}")
+    msg["Subject"] = f"Ujire Rubber Price - {date_line}"
     msg["From"] = email_user
     msg["To"] = email_user
 
@@ -45,3 +57,4 @@ def send_email(body_text):
 
 if __name__ == "__main__":
     check_price()
+    
