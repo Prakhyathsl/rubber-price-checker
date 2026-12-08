@@ -1,0 +1,48 @@
+import os
+import smtplib
+from email.message import EmailMessage
+import requests
+from bs4 import BeautifulSoup
+
+URL = "https://thecanarapost.com/todays-rubber-price-ujire/"
+STATE_FILE = "last_price.txt"
+
+def check_price():
+    headers = {"User-Agent": "Mozilla/5.0"}
+    response = requests.get(URL, headers=headers, timeout=20)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "html.parser")
+
+    article = soup.find("div", class_="entry-content")
+    if not article:
+        return
+    content = article.get_text("\n", strip=True)
+
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            last_content = f.read()
+    except FileNotFoundError:
+        last_content = ""
+
+    if content != last_content:
+        with open(STATE_FILE, "w", encoding="utf-8") as f:
+            f.write(content)
+        send_email(content[:1500])
+
+def send_email(body_text):
+    email_user = os.environ["EMAIL_USER"]
+    email_pass = os.environ["EMAIL_PASS"]
+
+    msg = EmailMessage()
+    msg.set_content(f"New Ujire rubber price update detected:\n\n{body_text}\n\nLink: {URL}")
+    msg["Subject"] = "Ujire Rubber Price Updated"
+    msg["From"] = email_user
+    msg["To"] = email_user
+
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
+        smtp.login(email_user, email_pass)
+        smtp.send_message(msg)
+
+if __name__ == "__main__":
+    check_price()
+  
