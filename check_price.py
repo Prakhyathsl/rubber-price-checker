@@ -45,4 +45,3 @@ def send_email(body_text):
 
 if __name__ == "__main__":
     check_price()
-  
