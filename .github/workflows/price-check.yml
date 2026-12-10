@@ -2,7 +2,8 @@ name: Ujire Rubber Price Monitor
 
 on:
   schedule:
-    - cron: '0 */2 * * *'
+    # Checks every 5 minutes, 24 hours a day
+    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -36,4 +37,3 @@ jobs:
           git add last_price.txt
           git diff --staged --quiet || git commit -m "Update last_price.txt"
           git push
-          
