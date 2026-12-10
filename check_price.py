@@ -1,16 +1,24 @@
 import os
 import re
+import time
 import smtplib
 from email.message import EmailMessage
 import requests
 from bs4 import BeautifulSoup
 
-URL = "https://thecanarapost.com/todays-rubber-price-ujire/"
+BASE_URL = "https://thecanarapost.com/todays-rubber-price-ujire/"
 STATE_FILE = "last_price.txt"
 
 def check_price():
-    headers = {"User-Agent": "Mozilla/5.0"}
-    response = requests.get(URL, headers=headers, timeout=20)
+    # Bypass CDN/WordPress page cache using a timestamp parameter
+    url = f"{BASE_URL}?t={int(time.time())}"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+    }
+
+    response = requests.get(url, headers=headers, timeout=20)
     response.raise_for_status()
     soup = BeautifulSoup(response.text, "html.parser")
 
@@ -20,7 +28,7 @@ def check_price():
 
     full_text = article.get_text("\n", strip=True)
 
-    # Extract only the first (latest) Date block up to the next Date: line
+    # Grab only the top (latest) Date block up to the next Date: entry
     match = re.search(r"(Date:\s*\d{2}\.\d{2}\.\d{4}.*?)(?=\nDate:|\Z)", full_text, re.DOTALL)
     if not match:
         return
@@ -33,6 +41,7 @@ def check_price():
     except FileNotFoundError:
         last_content = ""
 
+    # Triggers whenever a new date is added OR an existing price is modified
     if latest_block != last_content:
         with open(STATE_FILE, "w", encoding="utf-8") as f:
             f.write(latest_block)
@@ -41,12 +50,10 @@ def check_price():
 def send_email(body_text):
     email_user = os.environ["EMAIL_USER"]
     email_pass = os.environ["EMAIL_PASS"]
-
-    # Extract the date for a cleaner email subject line
     date_line = body_text.splitlines()[0]
 
     msg = EmailMessage()
-    msg.set_content(f"Ujire Rubber Price ({date_line}):\n\n{body_text}\n\nLink: {URL}")
+    msg.set_content(f"Ujire Rubber Price Updated ({date_line}):\n\n{body_text}\n\nLink: {BASE_URL}")
     msg["Subject"] = f"Ujire Rubber Price - {date_line}"
     msg["From"] = email_user
     msg["To"] = email_user
@@ -57,4 +64,3 @@ def send_email(body_text):
 
 if __name__ == "__main__":
     check_price()
-    
