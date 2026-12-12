@@ -2,7 +2,7 @@ name: Ujire Rubber Price Monitor
 
 on:
   schedule:
-    # Checks every 5 minutes, 24 hours a day
+    # Runs every 5 minutes, 24 hours a day
     - cron: '*/5 * * * *'
   workflow_dispatch:
 
@@ -28,6 +28,8 @@ jobs:
         env:
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         run: python check_price.py
 
       - name: Save updated price state
