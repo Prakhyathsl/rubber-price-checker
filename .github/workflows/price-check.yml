@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ujire-price-check
+  cancel-in-progress: false
+
 jobs:
   check-price:
     runs-on: ubuntu-latest
@@ -26,6 +30,8 @@ jobs:
 
       - name: Run price checker
         env:
+          LIFEOS_RUBBER_WEBHOOK_URL: ${{ secrets.LIFEOS_RUBBER_WEBHOOK_URL }}
+          LIFEOS_RUBBER_WEBHOOK_SECRET: ${{ secrets.LIFEOS_RUBBER_WEBHOOK_SECRET }}
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
@@ -36,6 +42,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add last_price.txt
+          git add last_price.txt rubber_delivery.json
           git diff --staged --quiet || git commit -m "Update last_price.txt"
           git push
+
