@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 import os
 import re
 import time
@@ -57,7 +59,10 @@ def send_telegram(body_text):
         "text": f"🌴 *Ujire Rubber Price Updated*\n\n{body_text}\n\n{BASE_URL}",
         "parse_mode": "Markdown",
     }
-    requests.post(api_url, json=payload, timeout=15)
+    response = requests.post(api_url, json=payload, timeout=15)
+    response.raise_for_status()
+    if not response.json().get("ok"):
+        raise ValueError("Telegram rejected message")
 
 def send_email(body_text):
     email_user = os.environ.get("EMAIL_USER")
@@ -72,33 +77,96 @@ def send_email(body_text):
     msg["From"] = email_user
     msg["To"] = email_user
 
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as smtp:
         smtp.login(email_user, email_pass)
         smtp.send_message(msg)
 
-def monitor_loop():
-    try:
-        with open(STATE_FILE, "r", encoding="utf-8") as f:
-            last_content = f.read().strip()
-    except FileNotFoundError:
-        last_content = ""
 
+STATE = Path("rubber_delivery.json")
+
+
+def send_lifeos(block, baseline):
+    url = os.environ["LIFEOS_RUBBER_WEBHOOK_URL"].strip()
+    secret = os.environ["LIFEOS_RUBBER_WEBHOOK_SECRET"].strip()
+    if not secret or not re.fullmatch(
+        r"https://[a-z0-9]+\.supabase\.co/functions/v1/ingest-rubber-prices", url
+    ):
+        raise ValueError("Invalid LifeOS configuration")
+    body = {"raw_block": block}
+    if baseline:
+        body["event_type"] = "baseline_import"
+    response = requests.post(
+        url, json=body, headers={"x-rubber-webhook-secret": secret},
+        timeout=25, allow_redirects=False,
+    )
+    if not 200 <= response.status_code < 300:
+        raise ValueError(f"HTTP {response.status_code}")
+    result = response.json()
+    if result.get("error") or result.get("success") is False:
+        raise ValueError("LifeOS rejected the update")
+    print("LifeOS accepted", block.splitlines()[0], "HTTP", response.status_code, flush=True)
+
+
+def save(queue):
+    temp = STATE.with_suffix(".tmp")
+    temp.write_text(json.dumps(queue, indent=2) + "\n", encoding="utf8")
+    temp.replace(STATE)
+
+
+def deliver(queue):
+    blocked = set()
+    for item in list(queue):
+        for channel in item["pending"][:]:
+            if channel in blocked:
+                continue
+            try:
+                if channel == "lifeos":
+                    send_lifeos(item["block"], item["baseline"])
+                elif channel == "telegram":
+                    send_telegram(item["block"])
+                elif channel == "email":
+                    send_email(item["block"])
+                else:
+                    raise ValueError("Unknown channel")
+            except Exception as exc:
+                blocked.add(channel)
+                print(f"::warning::{channel} pending retry ({type(exc).__name__})")
+                continue
+            item["pending"].remove(channel)
+            save(queue)
+        if not item["pending"]:
+            queue.remove(item)
+    save(queue)
+
+
+def monitor_loop():
+    path = Path(STATE_FILE)
+    last = path.read_text(encoding="utf8").strip() if path.exists() else ""
+    if STATE.exists():
+        queue = json.loads(STATE.read_text(encoding="utf8"))
+    else:
+        queue = [{"block": last, "baseline": True, "pending": ["lifeos"]}] if last else []
+    deliver(queue)
     for i in range(CHECKS_PER_RUN):
         try:
-            latest_block = fetch_latest_block()
-            if latest_block and latest_block != last_content:
-                with open(STATE_FILE, "w", encoding="utf-8") as f:
-                    f.write(latest_block)
-                last_content = latest_block
-                send_telegram(latest_block)
-                send_email(latest_block)
-                break  # Exit immediately so GitHub Actions commits last_price.txt right away
-        except Exception as e:
-            print(f"Check {i+1} error: {e}")
-
-        if i < CHECKS_PER_RUN - 1:
+            block = fetch_latest_block()
+        except Exception as exc:
+            print(f"Check {i+1} failed ({type(exc).__name__})")
+            block = None
+        if block and block != last:
+            channels = ["lifeos"]
+            if os.getenv("TG_BOT_TOKEN") and os.getenv("TG_CHAT_ID"):
+                channels.append("telegram")
+            if os.getenv("EMAIL_USER") and os.getenv("EMAIL_PASS"):
+                channels.append("email")
+            queue.append({"block": block, "baseline": False, "pending": channels})
+            save(queue)
+            path.write_text(block, encoding="utf8")
+            deliver(queue)
+            return
+        if i + 1 < CHECKS_PER_RUN:
             time.sleep(CHECK_INTERVAL_SECONDS)
+
 
 if __name__ == "__main__":
     monitor_loop()
-    
