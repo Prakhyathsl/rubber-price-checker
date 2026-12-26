@@ -5,6 +5,11 @@ on:
     # Runs every 5 minutes, 24 hours a day
     - cron: '*/5 * * * *'
   workflow_dispatch:
+    inputs:
+      preview:
+        description: Read-only market preview
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -28,21 +33,24 @@ jobs:
       - name: Install dependencies
         run: pip install requests beautifulsoup4
 
+      - run: python -m unittest test_monitor
       - name: Run price checker
+        if: github.ref == 'refs/heads/main'
         env:
           LIFEOS_RUBBER_WEBHOOK_URL: ${{ secrets.LIFEOS_RUBBER_WEBHOOK_URL }}
           LIFEOS_RUBBER_WEBHOOK_SECRET: ${{ secrets.LIFEOS_RUBBER_WEBHOOK_SECRET }}
-          EMAIL_USER: ${{ secrets.EMAIL_USER }}
-          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
-          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
-          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          LIFEOS_PREVIEW: ${{ inputs.preview && 'true' || 'false' }}
+          LIFEOS_MARKET_CHECKS: ${{ vars.LIFEOS_MARKET_CHECKS }}
         run: python check_price.py
 
       - name: Save updated price state
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add last_price.txt rubber_delivery.json
-          git diff --staged --quiet || git commit -m "Update last_price.txt"
+          for file in last_price.txt rubber_delivery.json; do
+            if [ -f "$file" ]; then git add -- "$file"; fi
+          done
+          git diff --staged --quiet && exit 0
+          git commit -m "Save rubber publication and pending deliveries"
           git push
-
